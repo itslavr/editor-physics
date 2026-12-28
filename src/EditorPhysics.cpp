@@ -288,6 +288,11 @@ void EditorPhysics::createKeyframes() {
 		if(obj->m_objectID == KEYFRAME_OBJECT_ID) {
 			lastChain = std::max(lastChain, static_cast<KeyframeGameObject*>(obj)->m_keyframeGroup);
 		}
+		// groups that existing triggers point at are taken too
+		if(auto trigger = typeinfo_cast<EffectGameObject*>(obj)) {
+			usedGroups.insert(trigger->m_targetGroupID);
+			usedGroups.insert(trigger->m_centerGroupID);
+		}
 		if(obj->m_groups) {
 			for(int i = 0; i < obj->m_groupCount; i++) usedGroups.insert(obj->m_groups->at(i));
 		}
@@ -296,6 +301,25 @@ void EditorPhysics::createKeyframes() {
 	auto samePose = [](PoseSample const& a, PoseSample const& b) {
 		return a.position.getDistance(b.position) < 0.05f && std::abs(a.rotation - b.rotation) < 0.1f;
 	};
+
+	auto takeFreeGroup = [&usedGroups](int& next) {
+		while(usedGroups.contains(next)) next++;
+		usedGroups.insert(next);
+		return next;
+	};
+
+	// all triggers share one X so the animations start together, stacked above the motion
+	float triggerX = 0.0f;
+	float triggerY = 0.0f;
+	bool hasBounds = false;
+	for(auto const& track : m_tracks) {
+		for(auto const& sample : track.samples) {
+			triggerY = hasBounds ? std::max(triggerY, sample.position.y) : sample.position.y;
+			triggerX = hasBounds ? std::min(triggerX, sample.position.x) : sample.position.x;
+			hasBounds = true;
+		}
+	}
+	triggerY += 60.0f;
 
 	std::string result;
 	std::vector<std::pair<int, int>> links; // chain and index of every keyframe, in string order
@@ -317,9 +341,15 @@ void EditorPhysics::createKeyframes() {
 			kept.push_back(samples[i]);
 		}
 
-		while(usedGroups.contains(groupID)) groupID++;
-		usedGroups.insert(groupID);
+		// the object needs a free slot for its own group (10 groups per object at most)
+		if(track.object->m_groupCount >= 10) continue;
+		int objectGroup = takeFreeGroup(groupID);
+		int animationGroup = takeFreeGroup(groupID);
 		lastChain++;
+
+		if(track.object->addToGroup(objectGroup) == 1) {
+			editorLayer->addToGroup(track.object, objectGroup, false);
+		}
 
 		for(size_t i = 0; i < kept.size(); i++) {
 			// temporary object, only used to build a valid save string
@@ -332,12 +362,29 @@ void EditorPhysics::createKeyframes() {
 			keyframe->m_keyframeIndex = static_cast<int>(i);
 			int ticks = i + 1 < kept.size() ? kept[i + 1].tick - kept[i].tick : 1;
 			keyframe->m_duration = static_cast<float>(ticks) / KEYFRAMES_PER_SECOND;
-			keyframe->addToGroup(groupID);
+			keyframe->addToGroup(animationGroup);
 
 			result += std::string(keyframe->getSaveString(editorLayer));
 			result += ';';
 			links.emplace_back(lastChain, static_cast<int>(i));
 		}
+
+		auto trigger = static_cast<KeyframeAnimTriggerObject*>(GameObject::createWithKey(KEYFRAME_TRIGGER_ID));
+		if(!trigger) return;
+
+		trigger->setPosition({triggerX, triggerY});
+		triggerY += 30.0f;
+		trigger->m_targetGroupID = objectGroup;
+		trigger->m_animationID = animationGroup;
+		trigger->m_timeMod = 1.0f;
+		trigger->m_positionXMod = 1.0f;
+		trigger->m_positionYMod = 1.0f;
+		trigger->m_rotationMod = 1.0f;
+		trigger->m_scaleXMod = 1.0f;
+		trigger->m_scaleYMod = 1.0f;
+
+		result += std::string(trigger->getSaveString(editorLayer));
+		result += ';';
 	}
 
 	// create the keyframes through the game's parser

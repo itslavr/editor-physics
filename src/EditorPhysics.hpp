@@ -37,6 +37,7 @@ struct ObjectTrack {
 constexpr int KEYFRAMES_PER_SECOND = 20;
 constexpr int MAX_TICKS = 30 * KEYFRAMES_PER_SECOND; // 30 seconds
 constexpr int KEYFRAME_OBJECT_ID = 3032;
+constexpr int KEYFRAME_TRIGGER_ID = 3033;
 
 class EditorPhysics : public cocos2d::CCObject {
 private:
