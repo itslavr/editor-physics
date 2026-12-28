@@ -298,6 +298,7 @@ void EditorPhysics::createKeyframes() {
 	};
 
 	std::string result;
+	std::vector<std::pair<int, int>> links; // chain and index of every keyframe, in string order
 	int groupID = 1;
 
 	for(auto const& track : m_tracks) {
@@ -335,11 +336,28 @@ void EditorPhysics::createKeyframes() {
 
 			result += std::string(keyframe->getSaveString(editorLayer));
 			result += ';';
+			links.emplace_back(lastChain, static_cast<int>(i));
 		}
 	}
 
-	// loading through the game's parser registers and links the keyframes
-	if(!result.empty()) editorLayer->createObjectsFromString(result, false, false);
+	// create the keyframes through the game's parser
+	if(result.empty()) return;
+
+	auto created = editorLayer->createObjectsFromString(result, false, false);
+	if(!created) return;
+
+	// the parser alone does not put keyframes into their chains, so register them explicitly
+	CCArrayExt<GameObject*> createdObjects = created;
+	size_t next = 0;
+	for(auto obj : createdObjects) {
+		if(!obj || obj->m_objectID != KEYFRAME_OBJECT_ID || next >= links.size()) continue;
+		auto keyframe = static_cast<KeyframeGameObject*>(obj);
+		keyframe->m_keyframeGroup = links[next].first;
+		keyframe->m_keyframeIndex = links[next].second;
+		editorLayer->addKeyframe(keyframe);
+		next++;
+	}
+	editorLayer->updateKeyframeObjects();
 }
 
 void EditorPhysics::setRecordBtn(CCMenuItemSpriteExtra* btn) {
